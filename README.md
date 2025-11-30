@@ -201,7 +201,7 @@
      p-value: 0.0000
    ```
 
-   ![compare](/Users/tony/Documents/note_picture/compare.png)
+   ![compare](compare.png)
 
 ### 
 
