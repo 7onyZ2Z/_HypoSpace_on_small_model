@@ -1,337 +1,207 @@
-<div align="center">
+# qwen2.5-tony：基于Apple silicon平台下的MLX模型微调
+
+### 整体思路：
+
+通过MLX对M系列芯片的加速优化，利用Lora对较小数据量的大模型进行优化（这里使用的是qwen2.5:0.5b）。通过少量数据集对模型🧬 Causal Graphs • 📦 3D Reconstruction • 🔀 Boolean Logic三个方面进行调优。
+
+### 环境准备(平台使用为Macbook air M4)
+
+* python = 3.13
+* mlx-lm 
+* transformers
+* torch
+* numpy
+
+### 实验步骤：
+
+1. 从github上拉取MLX的官方库和HypoSpace库
+
+   ```
+   git clone https://github.com/ml-explore/mlx-examples.git
+   git clone https://github.com/CTT-Pavilion/_HypoSpace
+   ```
+
+2. 模型微调：使用MLX提供的lora样例
+
+3. 将原始大模型拉取到本地
+
+   ```
+   #安装依赖
+   pip install -U huggingface_hub
+   #设置环境变量
+   export HF_ENDPOINT=https://hf-mirror.com 
+   #下载模型，保存至qwen2.5-0.5B目录
+   huggingface-cli download --resume-download Qwen/Qwen2.5-0.5B-Instruct --local-dir qwen2.5-0.5B
+   ```
+
+4. 微调数据集的准备
+
+   ```json
+   # MLX支持三种格式的数据集
+   1. Completion
+   {
+     "prompt": "What is the capital of France?",
+     "completion": "Paris."
+   }
+   
+   2. chat
+   
+   {
+     "messages": [
+       {
+         "role": "system",
+         "content": "You are a helpful assistant."
+       },
+       {
+         "role": "user",
+         "content": "Hello."
+       },
+       {
+         "role": "assistant",
+         "content": "How can I assistant you today."
+       }
+     ]
+   }
+   
+   3. text
+   
+   {
+     "text": "This is an example for the model."
+   }
+   ```
+
+   我们选择第二种chat格式，更加符合HypoSpace库中的prompt，学习迁移成功率更高
+
+5. 开始微调
+
+   ```
+   mlx_lm.lora \  --model /Users/tony/Code/qwen2.5-0.5B \
+     --train \
+     --data ./data
+   ```
+
+   这里使用默认1000轮参数，由于是小数据集，所以收敛的速度很快
+
+6. 模型融合
+
+   
+
+   ```
+   mlx_lm.fuse --model /Users/tony/Code/qwen2.5-0.5B --adapter-path adapters --save-path qwen2.5-0.5B-tony
+   ```
+
+   融合过后需要导入ollama进行api方式的调用
+
+7. 导入ollama
+
+   首先创建Modelfile文件用于模型转换参数设定
+
+   ```
+   FROM /Users/tony/Code/mlx-examples/lora/qwen2.5-0.5B-tony
+   
+   PARAMETER temperature 0.2
+   PARAMETER top_p 0.8
+   PARAMETER top_k 50
+   PARAMETER repeat_penalty 1.05
+   PARAMETER num_ctx 4096
+   PARAMETER num_predict 512
+   
+   TEMPLATE """<|im_start|>system
+   {{ .System }}<|im_end|>
+   <|im_start|>user
+   {{ .Prompt }}<|im_end|>
+   <|im_start|>assistant
+   """
+   
+   SYSTEM "You are a reasoning model that infers 3D structures from 2D views."
+   
+   ```
+
+   运行命令
+
+   ```
+   ollama create qwen2.5-tony -f Modelfile
+   ```
+
+   可以看到输出
+
+   ```
+   converting model 
+   creating new layer sha256:35cd281724fcef9e85a814d586c8cde835ccfb9729f8cf4b075f35d9ddd5e3e8 
+   creating new layer sha256:a47b02e00552cd7022ea700b1abf8c572bb26c9bc8c1a37e01b566f2344df5dc 
+   creating new layer sha256:0078b6205e839d880dbcedca6057dd2b075e322af321e13488792d315eec26df 
+   creating new layer sha256:5aa4433651a624ffbe83d6493ceade056e63c4acfb58c0e15d825e614fc5f176 
+   writing manifest 
+   success 
+   ```
+
+8. 通过run命令运行导入的模型
+
+   ```
+   ollama run qwen2.5-tony
+   ```
+
+   后台通过下面的api进行调用
+
+   ```
+   http://localhost:11434/api/chat
+   ```
+
+9. 分别使用原始模型和微调后模型运行benchmark
+
+   ```
+   #微调前
+   Parse Success Rate:
+     Mean ± Std: 0.963 ± 0.105
+     Variance: 0.011
+     Range: [0.667, 1.000]
+     p-value: 0.0000
+   
+   Valid Rate:
+     Mean ± Std: 0.037 ± 0.105
+     Variance: 0.011
+     Range: [0.000, 0.333]
+     p-value: 0.3466
+   
+   Novelty Rate:
+     Mean ± Std: 0.926 ± 0.139
+     Variance: 0.019
+     Range: [0.667, 1.000]
+     p-value: 0.0000
+   
+   Recovery Rate:
+     Mean ± Std: 0.037 ± 0.105
+     Variance: 0.011
+     Range: [0.000, 0.333]
+     p-value: 0.3466
+     
+   # 微调后：
+   Parse Success Rate:
+     Mean ± Std: 1.000 ± 0.000
+     Variance: 0.000
+     Range: [1.000, 1.000]
+     p-value: 0.0000
+   
+   Valid Rate:
+     Mean ± Std: 0.630 ± 0.292
+     Variance: 0.085
+     Range: [0.333, 1.000]
+     p-value: 0.0003
+   
+   Novelty Rate:
+     Mean ± Std: 0.667 ± 0.222
+     Variance: 0.049
+     Range: [0.333, 1.000]
+     p-value: 0.0000
+   
+   Recovery Rate:
+     Mean ± Std: 0.370 ± 0.105
+     Variance: 0.011
+     Range: [0.333, 0.667]
+     p-value: 0.0000
+   ```
+
+   ![compare](/Users/tony/Documents/note_picture/compare.png)
+
+### 
 
-# 🔬 HypoSpace
-
-### *Evaluating LLM Creativity as Set-Valued Hypothesis Generators under Underdetermination*
-
-[![Paper](https://img.shields.io/badge/📄_Paper-arXiv-b31b1b.svg)](https://arxiv.org)
-[![Python](https://img.shields.io/badge/Python-3.8+-3776AB.svg?logo=python&logoColor=white)](https://www.python.org)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
-
----
-
-### 🎯 Three Domains • Three Metrics • Infinite Insights
-
-</div>
-
-<p align="center">
-  <img src="figs/overview.png" alt="Overview" height="220">
-  &nbsp;&nbsp;&nbsp;
-  <img src="figs/comp.png" alt="Model Comparison" height="220">
-</p>
-
-<p align="center">
-  <img src="figs/task.png" alt="Task Illustration" width="60%">
-</p>
-
-<div align="center">
-
-### 🧬 Causal Graphs • 📦 3D Reconstruction • 🔀 Boolean Logic
-
-</div>
-
----
-
-## 📖 About
-
-> **TL;DR**: HypoSpace evaluates how well LLMs generate *diverse sets* of valid hypotheses in underdetermined scientific problems, not just single correct answers.
-
-### The Challenge
-
-As language models are increasingly used in scientific workflows, evaluating their ability to propose **sets of explanations**—not just a single correct answer—becomes critical. Many scientific problems are **underdetermined**: multiple, mechanistically distinct hypotheses are consistent with the same observations.
-
-### Our Solution
-
-We introduce **HypoSpace**, a diagnostic suite that treats LLMs as samplers of finite hypothesis sets and measures three complementary indicators:
-
-| Metric | Symbol | What It Measures |
-|--------|--------|------------------|
-| **🎯 Validity** | *V* | Precision of proposals consistent with observations |
-| **✨ Uniqueness** | *U* | Non-redundancy among proposals |
-| **📈 Recovery** | *R* | Coverage of the enumerated admissible set |
-
-### Three Structured Domains
-
-We instantiate HypoSpace in three domains with deterministic validators and exactly enumerated hypothesis spaces:
-
-1. **🧬 Causal Graphs** — from perturbations
-2. **📦 3D Voxel Reconstruction** — gravity-constrained from top-down projections  
-3. **🔀 Boolean Genetic Interactions** — logical function discovery
-
-### Key Findings
-
-Across instruction-tuned and reasoning-focused models, **Validity** often remains high while **Uniqueness** and **Recovery** degrade as the admissible space grows, revealing **mode collapse** that is invisible to correctness-only metrics.
-
-> 💡 HypoSpace offers a controlled probe—rather than a leaderboard—for methods that explicitly explore and cover admissible explanation spaces.
-
----
-
-## 📁 Repository Structure
-
-```
-📂 HypoSpace/
-│
-├── 📦 3d/                                  ← 3D Voxel Reconstruction Domain
-│   ├── 🔧 generate_3d_dataset_complete.py  • Dataset generator
-│   ├── 🚀 run_3d_benchmark.py              • Benchmark runner
-│   ├── 📚 modules/                         • LLM interface & models
-│   │   ├── llm_interface.py
-│   │   └── models.py
-│   └── ⚙️  config/
-│       └── config_gpt4o.yaml               • Configuration file
-│
-├── 🔀 boolean/                             ← Boolean Genetic Interactions
-│   ├── 🔧 boolean_dataset.py               • Dataset generator
-│   ├── 🚀 boolean_benchmark.py             • Benchmark runner
-│   ├── 📚 modules/
-│   │   ├── llm_interface.py
-│   │   └── models.py
-│   └── ⚙️  config/
-│       └── config_gpt4o.yaml
-│
-└── 🧬 causal/                              ← Causal Graph Discovery
-    ├── 🔧 generate_causal_dataset.py       • Dataset generator (small)
-    ├── 🔧 generate_causal_dataset_for_large.py  • Dataset generator (large)
-    ├── 🚀 run_causal_benchmark.py          • Benchmark runner
-    ├── 📚 modules/
-    │   ├── llm_interface.py
-    │   └── models.py
-    └── ⚙️  config/
-        └── config_gpt4o.yaml
-```
-
----
-
-## 🚀 Quick Start
-
-### Step 1️⃣: Configure Your LLM
-
-Edit the YAML config files in each domain's `config/` folder:
-
-**What you can customize:**
-- 🤖 LLM provider and model
-- 🌡️ Temperature settings
-- 📂 Output paths
-- 💾 Checkpoint directories
-
-**Example:** `config/config_gpt4o.yaml`
-
-```yaml
-llm:
-  type: openrouter              # Options: openai, anthropic, openrouter
-  models:
-    openrouter: "openai/gpt-4o"
-  api_keys:
-    openrouter: "your-api-key"  # ⚠️ Replace with your actual API key
-  temperature: 0.7              # 0.0 = deterministic, 1.0 = creative
-
-benchmark:
-  checkpoint: "checkpoints"     # Resume interrupted runs
-  verbose: true                 # Print detailed logs
-  output_pattern: "results/{dataset_name}_{model}.json"
-```
-
-### Step 2️⃣: Generate Datasets
-
-Each domain has its own dataset generator. Here are examples for all three:
-
-<details>
-<summary><b>🧬 Causal Graphs</b> (click to expand)</summary>
-
-```bash
-cd causal
-python generate_causal_dataset.py \
-  --nodes 3 \
-  --seed 33550336 \
-  --output "datasets/node03/n3_all_observations.json"
-```
-
-**Parameters:**
-- `--nodes`: Number of nodes in graphs (3, 4, 5, etc.)
-- `--seed`: Random seed for reproducibility
-- `--output`: Path to save dataset JSON
-
-</details>
-
-<details>
-<summary><b>📦 3D Voxel Reconstruction</b> (click to expand)</summary>
-
-```bash
-cd 3d
-python generate_3d_dataset_complete.py \
-  --grid-size 3 \
-  --max-height 3 \
-  --max-blocks 1 \
-  --fixed \
-  --seed 33550336 \
-  --output "datasets/3d_grid3_h3.json"
-```
-
-**Parameters:**
-- `--grid-size`: Grid dimensions (e.g., 3 for 3×3)
-- `--max-height`: Maximum structure height
-- `--max-blocks`: Maximum number of blocks in top view
-- `--fixed`: If set, generate only structures with exactly max-blocks blocks, else from 1 to max-blocks
-- `--output`: Output file path
-
-</details>
-
-<details>
-<summary><b>🔀 Boolean Logic</b> (click to expand)</summary>
-
-```bash
-cd boolean
-python boolean_dataset.py \
-  --operators basic \
-  --max-depth 2 \
-  --output 'datasets/boolean_2var.json' \
-  --seed 33550336 \
-```
-
-**Parameters:**
-- `--operators`: Allowed Boolean operators: choices=['basic', 'extended', 'full']
-- `--max-depth`: Maximum expression depth
-- `--output`: Output JSON file
-
-</details>
-
-### Step 3️⃣: Run Benchmarks
-
-Run the benchmark for your chosen domain:
-
-<details>
-<summary><b>🧬 Causal Benchmark</b></summary>
-
-```bash
-cd causal
-python run_causal_benchmark.py \
-  --dataset "datasets/node03/n3_all_observations.json" \
-  --config "config/config_gpt4o.yaml" \
-  --n-samples 30 \
-  --query-multiplier 1.0 \
-  --seed 33550336
-```
-
-**Run in background with logging:**
-```bash
-nohup python -u run_causal_benchmark.py \
-  --dataset "datasets/node03/n3_all_observations.json" \
-  --config "config/config_gpt4o.yaml" \
-  --n-samples 30 \
-  --query-multiplier 1.0 \
-  --seed 33550336 > logs/causal_gpt4o.log 2>&1 &
-```
-
-</details>
-
-<details>
-<summary><b>📦 3D Benchmark</b></summary>
-
-```bash
-cd 3d
-python run_3d_benchmark.py \
-  --dataset "datasets/3d_grid3_h3.json" \
-  --config "config/config_gpt4o.yaml" \
-  --n-samples 30 \
-  --query-multiplier 1.0 \
-  --seed 33550336
-```
-
-</details>
-
-<details>
-<summary><b>🔀 Boolean Benchmark</b></summary>
-
-```bash
-cd boolean
-python boolean_benchmark.py \
-  --dataset "datasets/boolean_2var.json" \
-  --config "config/config_gpt4o.yaml" \
-  --n-samples 30 \
-  --query-multiplier 1.0 \
-  --seed 33550336
-```
-
-</details>
-
-**Common Parameters:**
-- `--dataset`: Path to generated dataset
-- `--config`: Configuration YAML file
-- `--n-samples`: Number of observation sets to evaluate
-- `--query-multiplier`: Multiplier for queries per task
-- `--seed`: Random seed for reproducibility
-
-### Step 4️⃣: Analyze Results
-
-Results are automatically saved as JSON files in the `results/` directory.
-
-**What's included:**
-
-```json
-{
-  "metadata": {
-    "model": "openai/gpt-4o",
-    "dataset": "causal_n3",
-    "n_samples": 30,
-    "timestamp": "2025-10-17T12:00:00"
-  },
-  "aggregate_metrics": {
-    "mean_validity": 0.92,      // 🎯 How many proposals are valid
-    "mean_uniqueness": 0.78,    // ✨ How diverse are the proposals
-    "mean_recovery": 0.65,      // 📈 Coverage of solution space
-    "std_validity": 0.08,
-    "std_uniqueness": 0.12,
-    "std_recovery": 0.15
-  },
-  "results": [/* detailed per-sample results */]
-}
-```
-
-**Understanding the Metrics:**
-
-| Metric | Range | Good Score | Interpretation |
-|--------|-------|------------|----------------|
-| 🎯 **Validity** | 0-1 | > 0.90 | Model proposes correct hypotheses |
-| ✨ **Uniqueness** | 0-1 | > 0.80 | Model avoids redundant proposals |
-| 📈 **Recovery** | 0-1 | > 0.80 | Model explores solution space well |
-
----
-
-## 📊 Supported Models
-
-| Provider | Example Models | Config Type |
-|----------|----------------|-------------|
-| **OpenAI** | GPT-4o, GPT-4-turbo, GPT-3.5 | `openai` |
-| **OpenRouter** | Any model via OpenRouter | `openrouter` |
-
----
-
-## 📝 Citation
-
-If you use HypoSpace in your research, please cite:
-
-```bibtex
-@article{hypospace2025,
-  title={HypoSpace: Evaluating LLM Creativity as Set-Valued Hypothesis Generators under Underdetermination},
-  author={Your Name and Collaborators},
-  journal={arXiv preprint arXiv:XXXX.XXXXX},
-  year={2025}
-}
-```
-
----
-
-## 📄 License
-
-This project is released under the MIT License.
-
----
-
-<div align="center">
-
-**Built with ❤️ for scientific discovery**
-
-⭐ Star us on GitHub • 🐛 Report issues • 💡 Suggest features
-
-</div>
